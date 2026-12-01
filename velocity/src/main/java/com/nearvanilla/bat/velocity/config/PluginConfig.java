@@ -70,6 +70,15 @@ public class PluginConfig {
     );
 
     @Comment("""
+            LuckPerms groups in the order they are shown in the tablist, first group at the top. A player in several
+            groups is placed by the highest one. Players in none of these groups come last. Within a group, players
+            are sorted by name. Needs Minecraft 1.21.2 or newer; older clients sort by name only.
+            """)
+    public @NonNull List<String> groupSortPriorities = List.of(
+            "admin", "technically-vanilla", "moderator", "staff", "veteran", "donator"
+    );
+
+    @Comment("""
             If a player is present on a server defined in this map, then the template "<servercode>" will return it's
             value in this map. Otherwise, "<servercode>" will return nothing ("").
             """)

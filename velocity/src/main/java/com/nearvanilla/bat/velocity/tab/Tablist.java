@@ -71,6 +71,11 @@ public class Tablist {
      * @return the list of tablist entries for all players
      */
     public @NonNull List<TabListEntry> allEntries(final @NonNull TabList tabList) {
+        final Map<UUID, Integer> gameModes = new HashMap<>();
+        for (final TabListEntry entry : tabList.getEntries()) {
+            gameModes.put(entry.getProfile().getId(), entry.getGameMode());
+        }
+
         synchronized (profileEntries) {
             return profileEntries
                     .stream()
@@ -78,15 +83,17 @@ public class Tablist {
                     .map(gameProfile -> {
                         final boolean listed = !this.tablistService.isHidden(gameProfile.getId());
                         final Component displayName = listed
-                                ? this.tablistService.displayName(gameProfile.getId())
+                                ? this.tablistService.cachedDisplayName(gameProfile.getId())
                                 : null;
                         return TabListEntry.builder()
                                 .latency(this.tablistService.ping(gameProfile.getId()))
                                 .tabList(tabList)
                                 .profile(gameProfile)
                                 .displayName(displayName)
-                                .gameMode(this.getGameMode(tabList, gameProfile.getId()))
+                                // Players who just joined have no entry yet; the backend sends their gamemode.
+                                .gameMode(gameModes.getOrDefault(gameProfile.getId(), 0))
                                 .listed(listed)
+                                .listOrder(this.tablistService.cachedListOrder(gameProfile.getId()))
                                 .build();
                     }).toList();
         }
@@ -98,19 +105,6 @@ public class Tablist {
 
     public @NonNull List<String> footerFormatStrings() {
         return this.footerFormatStrings;
-    }
-
-    private int getGameMode(final @NonNull TabList tabList,
-                            final @NonNull UUID uuid) {
-        for (final TabListEntry entry : tabList.getEntries()) {
-            if (entry.getProfile().getId().equals(uuid)) {
-                return entry.getGameMode();
-            }
-        }
-
-        this.logger.warning(String.format("Failed to determine GameMode for %s! Returning: 0", uuid));
-
-        return 0;
     }
 
 }

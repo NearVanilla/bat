@@ -36,7 +36,10 @@ public class ConfigLoader {
         - <playername> - the player's name
         - <playerip> - the player's ip
         - <playerserver> - the player's connected server name
+        - <groupcode> - the player's group code, see group-codes
+        - <servercode> - the player's server code, see server-codes
         - <statuscode> - the player's status code, see status-codes
+        - <time>, <date>, <datetime> - the proxy's local time and date
         """;
 
     private final @NonNull BatVelocityPlugin plugin;

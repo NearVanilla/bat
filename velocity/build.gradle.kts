@@ -3,6 +3,8 @@ dependencies {
     annotationProcessor(libs.velocity.api)
 
     compileOnly(libs.luckperms)
+    // Provided by Velocity; used to keep backend servers from resetting tab list names.
+    compileOnly(libs.netty.transport)
 
     implementation(libs.cloud.velocity)
     implementation(libs.cloud.annotations)

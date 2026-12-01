@@ -7,10 +7,12 @@ import com.google.inject.Injector;
 import com.nearvanilla.bat.velocity.command.Commands;
 import com.nearvanilla.bat.velocity.config.ConfigLoader;
 import com.nearvanilla.bat.velocity.listener.LuckPermsListener;
+import com.nearvanilla.bat.velocity.tab.TablistGuard;
 import com.nearvanilla.bat.velocity.tab.TablistService;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyPingEvent;
@@ -24,6 +26,7 @@ import java.util.UUID;
 
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -45,6 +48,8 @@ public class BatVelocityPlugin {
 
     private @MonotonicNonNull TablistService tablistService;
     private @MonotonicNonNull Commands commands;
+    /** Null if this Velocity version is not supported. */
+    private @Nullable TablistGuard tablistGuard;
 
     private @MonotonicNonNull MinecraftChannelIdentifier spectatorChannel;
     private @MonotonicNonNull MinecraftChannelIdentifier statusChannel;
@@ -66,6 +71,7 @@ public class BatVelocityPlugin {
     @Subscribe
     public void onProxyInitialization(final @NonNull ProxyInitializeEvent event) {
         this.enable();
+        this.tablistGuard = TablistGuard.create(this.server, this.tablistService, this.logger);
         // Resolve config via injector to avoid constructor-injecting ConfigLoader,
         // which would create a Guice circular dependency on the plugin class.
         final ConfigLoader configLoader = this.injector.getInstance(ConfigLoader.class);
@@ -76,6 +82,13 @@ public class BatVelocityPlugin {
         final String statusChannelName = configLoader.batConfig().statusChannel;
         this.statusChannel = MinecraftChannelIdentifier.from(statusChannelName);
         server.getChannelRegistrar().register(this.statusChannel);
+    }
+
+    @Subscribe
+    public void onPostLogin(final @NonNull PostLoginEvent event) {
+        if (this.tablistGuard != null) {
+            this.tablistGuard.inject(event.getPlayer());
+        }
     }
 
     @Subscribe

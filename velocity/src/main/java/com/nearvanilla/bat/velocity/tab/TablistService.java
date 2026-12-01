@@ -19,9 +19,10 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -43,9 +44,10 @@ import java.util.stream.Collectors;
 @Singleton
 public class TablistService {
 
-    private static final @NonNull SimpleDateFormat TIME_FORMAT = new SimpleDateFormat("hh:mm a");
-    private static final @NonNull SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("yyyy/MM/dd");
-    private static final @NonNull SimpleDateFormat DATETIME_FORMAT = new SimpleDateFormat("yyyy/MM/dd hh:mm a");
+    // DateTimeFormatter is thread-safe; names are also built on Netty threads by TablistGuard.
+    private static final @NonNull DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("hh:mm a");
+    private static final @NonNull DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd");
+    private static final @NonNull DateTimeFormatter DATETIME_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd hh:mm a");
 
     private final @NonNull BatVelocityPlugin plugin;
     private final @NonNull MiniMessage miniMessage;
@@ -58,7 +60,8 @@ public class TablistService {
     private @MonotonicNonNull Tablist defaultTablist;
 
     private @MonotonicNonNull ScheduledTask tablistUpdateTask;
-    private @MonotonicNonNull PluginConfig config;
+    // Volatile: replaced by /bat reload and read from Netty threads by TablistGuard.
+    private volatile @MonotonicNonNull PluginConfig config;
 
     /** Cache of last sent header/footer per player to avoid sending redundant updates. */
     private final @NonNull Map<UUID, HeaderFooterCache> headerFooterCache;
@@ -68,6 +71,9 @@ public class TablistService {
 
     /** Each player's status, with the server that sent it. */
     private final @NonNull Map<UUID, PlayerStatus> playerStatuses;
+
+    /** Display name and list order of online players, rebuilt on every tablist update. Read from Netty threads. */
+    private volatile @NonNull Map<UUID, TabInfo> tabInfo = Map.of();
 
     /** Lowercased names of servers whose players are hidden. Replaced wholesale on {@link #enable()}. */
     private volatile @NonNull Set<String> hiddenServerNames = Set.of();
@@ -95,7 +101,7 @@ public class TablistService {
         this.miniMessage = MiniMessage.miniMessage();
         this.tablistMap = new ConcurrentHashMap<>();
         this.headerFooterCache = new ConcurrentHashMap<>();
-        this.vanishedPlayers = new HashSet<>();
+        this.vanishedPlayers = ConcurrentHashMap.newKeySet();
         this.playerStatuses = new ConcurrentHashMap<>();
     }
 
@@ -309,6 +315,89 @@ public class TablistService {
     }
 
     /**
+     * Returns a player's display name as of the last tablist update. Hidden players have one too;
+     * their entry is unlisted, so it is never shown.
+     *
+     * @param uuid the uuid of the player
+     * @return the display name, or {@code null} if the player is unknown
+     */
+    public @Nullable Component cachedDisplayName(final @NonNull UUID uuid) {
+        final TabInfo info = this.tabInfo.get(uuid);
+        return info == null ? null : info.displayName();
+    }
+
+    /**
+     * Returns a player's list order as of the last tablist update.
+     *
+     * @param uuid the uuid of the player
+     * @return the list order, or 0 if the player is unknown
+     */
+    public int cachedListOrder(final @NonNull UUID uuid) {
+        final TabInfo info = this.tabInfo.get(uuid);
+        return info == null ? 0 : info.listOrder();
+    }
+
+    /**
+     * Returns a player's list order, working it out if they joined since the last tablist update.
+     * Used to protect the order in packets from backend servers.
+     *
+     * @param uuid the uuid of the player
+     * @return the list order
+     */
+    public int currentListOrder(final @NonNull UUID uuid) {
+        final TabInfo info = this.tabInfo.get(uuid);
+        return info == null ? this.listOrder(uuid) : info.listOrder();
+    }
+
+    /**
+     * Returns the display name bat shows for a player, building it if they joined since the last
+     * tablist update. Used to protect names in packets from backend servers. Hidden players get
+     * their name too: a backend can show a player before bat hears they are no longer hidden.
+     *
+     * @param uuid the uuid of the player
+     * @return the display name, or {@code null} if the player is not on the proxy
+     */
+    public @Nullable Component currentDisplayName(final @NonNull UUID uuid) {
+        final Component cached = this.cachedDisplayName(uuid);
+        if (cached != null) {
+            return cached;
+        }
+        if (this.server.getPlayer(uuid).isEmpty()) {
+            return null;
+        }
+        return this.displayName(uuid);
+    }
+
+    /**
+     * Returns a player's tablist order from {@code groupSortPriorities}. The client shows higher values
+     * first, so the first group gets the highest value and players in none of the groups get 0.
+     *
+     * @param uuid the uuid of the player
+     * @return the list order
+     */
+    private int listOrder(final @NonNull UUID uuid) {
+        final List<String> priorities = this.config.groupSortPriorities;
+        int best = priorities.size();
+        for (final String group : this.serverDataProvider.groupProvider().groups(uuid)) {
+            final int index = priorities.indexOf(group);
+            if (index >= 0 && index < best) {
+                best = index;
+            }
+        }
+        return priorities.size() - best;
+    }
+
+    /** Rebuilds the display names and list orders of all online players. */
+    private void refreshTabInfo() {
+        final Map<UUID, TabInfo> info = new HashMap<>();
+        for (final Player player : this.server.getAllPlayers()) {
+            final UUID uuid = player.getUniqueId();
+            info.put(uuid, new TabInfo(this.displayName(uuid), this.listOrder(uuid)));
+        }
+        this.tabInfo = Map.copyOf(info);
+    }
+
+    /**
      * Updates a player's tablist's header and footer.
      * Only sends the update if the content has changed from what was previously sent.
      *
@@ -389,7 +478,7 @@ public class TablistService {
             visibleServerPlayers = this.getVisiblePlayerCount(name);
         }
 
-        final Date now = new Date();
+        final LocalDateTime now = LocalDateTime.now();
 
         final String groupCodeFormat = this.groupCode(player);
         final String serverCodeFormat = this.serverCode(player);
@@ -488,6 +577,8 @@ public class TablistService {
      * <p>Entries are only truly removed when a player disconnects from the proxy.
      */
     private void updateTablists() {
+        this.refreshTabInfo();
+
         for (final Player player : this.server.getAllPlayers()) {
             this.updateText(player);
 
@@ -531,6 +622,10 @@ public class TablistService {
                     if (existingEntry.isListed() != desiredEntry.isListed()) {
                         existingEntry.setListed(desiredEntry.isListed());
                     }
+
+                    if (existingEntry.getListOrder() != desiredEntry.getListOrder()) {
+                        existingEntry.setListOrder(desiredEntry.getListOrder());
+                    }
                 } else {
                     // Entry doesn't exist yet (player just connected). Add it.
                     tabList.addEntry(desiredEntry);
@@ -560,6 +655,16 @@ public class TablistService {
      * @param status the status
      */
     private record PlayerStatus(@NonNull String server, @NonNull String status) {
+    }
+
+
+    /**
+     * What bat shows for a player in the tablist.
+     *
+     * @param displayName the display name
+     * @param listOrder   the list order; higher is shown first
+     */
+    private record TabInfo(@NonNull Component displayName, int listOrder) {
     }
 
 }
