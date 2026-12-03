@@ -23,6 +23,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -346,7 +347,7 @@ public class TablistService {
      */
     public int currentListOrder(final @NonNull UUID uuid) {
         final TabInfo info = this.tabInfo.get(uuid);
-        return info == null ? this.listOrder(uuid) : info.listOrder();
+        return info == null ? this.listOrders().getOrDefault(uuid, 0) : info.listOrder();
     }
 
     /**
@@ -369,13 +370,13 @@ public class TablistService {
     }
 
     /**
-     * Returns a player's tablist order from {@code groupSortPriorities}. The client shows higher values
-     * first, so the first group gets the highest value and players in none of the groups get 0.
+     * Returns the index of a player's highest group in {@code groupSortPriorities}, or its size if
+     * the player is in none of them. Lower is shown first.
      *
      * @param uuid the uuid of the player
-     * @return the list order
+     * @return the group rank
      */
-    private int listOrder(final @NonNull UUID uuid) {
+    private int groupRank(final @NonNull UUID uuid) {
         final List<String> priorities = this.config.groupSortPriorities;
         int best = priorities.size();
         for (final String group : this.serverDataProvider.groupProvider().groups(uuid)) {
@@ -384,15 +385,39 @@ public class TablistService {
                 best = index;
             }
         }
-        return priorities.size() - best;
+        return best;
+    }
+
+    /**
+     * Returns the list order of every online player, by group, then by name. Each value is unique,
+     * so the client shows exactly this order.
+     *
+     * @return each online player's list order
+     */
+    private @NonNull Map<UUID, Integer> listOrders() {
+        final List<Player> online = List.copyOf(this.server.getAllPlayers());
+        // Look each player's group up once, not on every comparison.
+        final Map<UUID, Integer> ranks = new HashMap<>();
+        for (final Player player : online) {
+            ranks.put(player.getUniqueId(), this.groupRank(player.getUniqueId()));
+        }
+        final List<Player> players = online.stream()
+                .sorted(Comparator.<Player>comparingInt(player -> ranks.get(player.getUniqueId()))
+                        .thenComparing(Player::getUsername, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(Player::getUniqueId))
+                .toList();
+        final Map<UUID, Integer> orders = new HashMap<>();
+        for (int i = 0; i < players.size(); i++) {
+            orders.put(players.get(i).getUniqueId(), players.size() - i);
+        }
+        return orders;
     }
 
     /** Rebuilds the display names and list orders of all online players. */
     private void refreshTabInfo() {
         final Map<UUID, TabInfo> info = new HashMap<>();
-        for (final Player player : this.server.getAllPlayers()) {
-            final UUID uuid = player.getUniqueId();
-            info.put(uuid, new TabInfo(this.displayName(uuid), this.listOrder(uuid)));
+        for (final Map.Entry<UUID, Integer> order : this.listOrders().entrySet()) {
+            info.put(order.getKey(), new TabInfo(this.displayName(order.getKey()), order.getValue()));
         }
         this.tabInfo = Map.copyOf(info);
     }
