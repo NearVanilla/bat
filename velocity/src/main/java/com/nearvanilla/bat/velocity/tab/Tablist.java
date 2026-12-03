@@ -79,7 +79,6 @@ public class Tablist {
         synchronized (profileEntries) {
             return profileEntries
                     .stream()
-                    .sorted(Comparator.comparing(GameProfile::getName))
                     .map(gameProfile -> {
                         final boolean listed = !this.tablistService.isHidden(gameProfile.getId());
                         final Component displayName = listed
