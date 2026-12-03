@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.nearvanilla.bat"
-version = "1.1.5-SNAPSHOT"
+version = "1.2.0"
 
 indra {
     javaVersions {
